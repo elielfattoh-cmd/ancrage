@@ -20,7 +20,8 @@ résultats et ajuste la durée des souvenirs. Ce réglage se désactive dans Ré
 
 ## Symboles et calculatrice
 - `js/clavier.js` : barre de symboles sous les champs de texte. Chaque □ est une case à remplir, la touche Tab passe à la suivante.
-- `js/calculatrice.js` : calculatrice scientifique. Une multiplication sans signe passe avant la division : `1÷2π` vaut `1÷(2π)`,
+- `js/calculatrice.js` : clavier, écran et applications (calculs, graphique, tableau, équations, statistiques, exercice) ;
+  `js/editeur.js` : écriture comme sur papier ; `js/moteur.js` : calculs, sans exécuter de code. Une multiplication sans signe passe avant la division : `1÷2π` vaut `1÷(2π)`,
   et l'écriture affichée au-dessus du calcul montre toujours comment il est compris.
 
 ## Prévu ensuite

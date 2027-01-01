@@ -151,7 +151,7 @@
         ${e.tirage?.erreur ? `<div class="avis erreur">Cet exercice est mal écrit : ${h(e.tirage.erreur)}</div>` : ''}
         ${ex ? `<label class="champ" style="margin-top:14px"><span>Ton résultat${e.tirage.unite ? ` en ${h(e.tirage.unite)}` : ''}</span><input id="saisie" inputmode="text" autocomplete="off" value="${h(e.saisie || '')}" ${vu ? 'disabled' : ''}><small>Facultatif. Fais l’exercice sur ta feuille ou avec la calculatrice avant de révéler la solution.</small></label>${vu ? '' : '<button data-calculatrice>Calculatrice</button>'}`
           : vu ? (e.saisie?.trim() ? `<h3 style="margin-top:18px">Ta réponse</h3>${texte(e.saisie)}` : '') : `<details ${e.saisie ? 'open' : ''}><summary>Écrire ma réponse (facultatif)</summary><textarea id="saisie" aria-label="Ma réponse">${h(e.saisie || '')}</textarea></details>`}
-        ${vu && e.calculs?.length ? `<details><summary>Mes calculs (${e.calculs.length})</summary><ul>${e.calculs.map((c) => `<li>${h(c.calcul)} = <b>${Calculatrice.formater(c.valeur)}</b></li>`).join('')}</ul></details>` : ''}
+        ${vu && e.calculs?.length ? `<details><summary>Mes calculs (${e.calculs.length})</summary><ul>${e.calculs.map((c) => `<li>${Calculatrice.ecrit(c)} = <b>${Calculatrice.formater(c.valeur)}</b></li>`).join('')}</ul></details>` : ''}
         ${vu ? `<div class="reponse">${verdict(e)}<h3>Réponse</h3>${e.reponse}
           ${ex ? `<div class="rang" style="margin-top:14px"><label class="bouton">${e.photo ? 'Changer la photo' : 'Joindre la photo de ma feuille'}<input type="file" accept="image/*" id="photo" hidden></label>${ancienne ? `<button id="ancienne">Ma feuille du ${jour(ancienne.date)}${ancienne.note === undefined ? '' : `, notée ${ancienne.note}/5`}</button>` : ''}</div>${e.photo ? `<img class="feuille" src="${h(e.photo)}" alt="Ta feuille de calcul">` : ''}` : ''}</div>` : ''}</div>
         ${vu ? `<h3>Quelle note te donnes-tu ?</h3><div class="notes">${NOTES.map((t, i) => `<button data-note="${i}" class="${e.note === i ? 'choisi' : ''}"><b>${i}</b><small>${t}</small></button>`).join('')}</div>
@@ -161,7 +161,7 @@
       $$('[data-conf]').forEach((b) => agir(b, 'click', () => { e.saisie = $('#saisie').value; if (ex) { e.calculs = Calculatrice.depuis(e.debut); Calculatrice.ouvrir(false); } e.confiance = +b.dataset.conf; pageSeance(); $('.reponse').scrollIntoView({ block: 'nearest' }); }));
       $$('[data-note]').forEach((b) => agir(b, 'click', () => { e.note = +b.dataset.note; if (e.note >= M.NOTE_ECHEC) { e.erreur = ''; return suivant(); } const y = scrollY; pageSeance(); scrollTo(0, y); $('#suivant').scrollIntoView({ block: 'nearest' }); }));
       $$('[data-erreur]').forEach((b) => agir(b, 'click', () => { e.erreur = b.dataset.erreur; return suivant(); }));
-      if (ex && !vu) Calculatrice.contexte({ donnees: e.donnees, champ: $('#saisie') });
+      if (ex && !vu) Calculatrice.contexte({ donnees: e.donnees, enonce: e.enonce, champ: $('#saisie') });
       agir($('#photo'), 'change', async (x) => { const p = x.target.files[0]; if (!p) return; e.photo = await reduire(p, 1200, true); const y = scrollY; pageSeance(); scrollTo(0, y); });
       clic('#ancienne', () => ouvrirPhoto(ancienne.id, pageSeance));
       clic('#suivant', suivant);
