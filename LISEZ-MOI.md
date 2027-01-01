@@ -15,10 +15,16 @@ Les fiches sont enregistrées dans le navigateur, séparément pour chaque adres
 - Une partie notée sous 3/5 réduit le gain de toute la fiche.
 - Comprise : moyenne d'au moins 4/5 sur les 10 dernières révisions, 5 jours différents, dernière note d'au moins 3/5.
 
-Ces coefficients sont des réglages de départ, à ajuster à l'usage.
+Ces coefficients sont des réglages de départ. À partir de 50 révisions utiles, `calibrer` compare les prévisions aux
+résultats et ajuste la durée des souvenirs. Ce réglage se désactive dans Réglages.
+
+## Symboles et calculatrice
+- `js/clavier.js` : barre de symboles sous les champs de texte. Chaque □ est une case à remplir, la touche Tab passe à la suivante.
+- `js/calculatrice.js` : calculatrice scientifique. Une multiplication sans signe passe avant la division : `1÷2π` vaut `1÷(2π)`,
+  et l'écriture affichée au-dessus du calcul montre toujours comment il est compris.
 
 ## Prévu ensuite
-Mind map des relations entre notions, puis éventuellement Google Drive, notifications et temps de réponse.
+Mind map des relations entre notions, à partir des prérequis, puis éventuellement Google Drive, notifications et temps de réponse.
 
 ## Tests
 `outils/serveur.ps1` lance l'appli sur http://localhost:8765 ; les tests sont à `/outils/tests.html`.

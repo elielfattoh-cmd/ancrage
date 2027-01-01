@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   const NB_SAUVEGARDES = 3;
-  const REGLAGES = { nouvelles: 3, revisions: 15, theme: 'auto' };
-  const etat = { notions: new Map(), revisions: [], matieres: new Map(), reglages: { ...REGLAGES }, meta: {} };
+  const REGLAGES = { nouvelles: 3, revisions: 15, theme: 'auto', adapter: true };
+  const etat = { notions: new Map(), revisions: [], matieres: new Map(), reglages: { ...REGLAGES }, meta: {}, photos: [], calibrage: null };
   let bd, dossier = null;
   const dossierInfo = { possible: 'showDirectoryPicker' in window, statut: 'aucun', nom: '', erreur: '' };
 
@@ -18,22 +18,25 @@
   }
 
   async function ouvrir(nom = 'ancrage') {
-    const r = indexedDB.open(nom, 1);
+    const r = indexedDB.open(nom, 2);
     r.onupgradeneeded = () => {
-      r.result.createObjectStore('notions', { keyPath: 'id' });
-      r.result.createObjectStore('revisions', { keyPath: 'id' });
-      r.result.createObjectStore('matieres', { keyPath: 'nom' });
-      r.result.createObjectStore('meta');
+      const b = r.result, creer = (n, o) => { if (!b.objectStoreNames.contains(n)) b.createObjectStore(n, o); };
+      creer('notions', { keyPath: 'id' }); creer('revisions', { keyPath: 'id' }); creer('matieres', { keyPath: 'nom' }); creer('meta');
+      creer('photos', { keyPath: 'id' }); // version 2
     };
+    r.onblocked = () => window.dispatchEvent(new Event('base-bloquee'));
     bd = await req(r);
-    const t = bd.transaction(['notions', 'revisions', 'matieres', 'meta']);
-    const [n, v, m, cles, vals] = await Promise.all([
+    bd.onversionchange = () => bd.close(); // laisse un autre onglet mettre la base à jour
+    const t = bd.transaction(['notions', 'revisions', 'matieres', 'meta', 'photos']);
+    const [n, v, m, cles, vals, photos] = await Promise.all([
       req(t.objectStore('notions').getAll()), req(t.objectStore('revisions').getAll()), req(t.objectStore('matieres').getAll()),
-      req(t.objectStore('meta').getAllKeys()), req(t.objectStore('meta').getAll())]);
-    etat.notions = new Map(n.map((x) => [x.id, x]));
+      req(t.objectStore('meta').getAllKeys()), req(t.objectStore('meta').getAll()),
+      req(t.objectStore('photos').getAllKeys())]); // les images elles-mêmes ne sont lues qu'à la demande
+    etat.notions = new Map(n.map((x) => [x.id, completer(x)])); // fiches créées avec une version précédente
     etat.revisions = v; etat.matieres = new Map(m.map((x) => [x.nom, x]));
     etat.meta = Object.fromEntries(cles.map((c, i) => [c, vals[i]]));
     etat.reglages = { ...REGLAGES, ...etat.meta.reglages };
+    etat.photos = photos; recalibrer();
     dossier = etat.meta.dossier || null;
     if (dossier) { dossierInfo.nom = dossier.name; dossierInfo.statut = 'reactiver'; }
     navigator.storage?.persist?.().catch(() => {});
@@ -43,10 +46,14 @@
     await transaction(['meta'], (m) => m('meta').put(valeur, cle));
     etat.meta[cle] = valeur;
   }
-  async function reglages(r) { const x = { ...etat.reglages, ...r }; await meta('reglages', x); etat.reglages = x; }
+  async function reglages(r) { const x = { ...etat.reglages, ...r }; await meta('reglages', x); etat.reglages = x; recalibrer(); }
 
   /* ---------- Notions ---------- */
-  const contenu = ({ nom, matiere, importance, definition, questions, images }) => ({ nom, matiere, importance, definition, questions, images });
+  const completer = (n) => ({ ...n, chapitre: n.chapitre || '', source: n.source || '', formules: n.formules || '', piege: n.piege || '', prerequis: n.prerequis || [] });
+  const contenu = (brut) => {
+    const { nom, matiere, chapitre, source, importance, definition, formules, piege, prerequis, questions, images } = completer(brut);
+    return { nom, matiere, chapitre, source, importance, definition, formules, piege, prerequis, questions, images };
+  };
   const empreinte = (n) => JSON.stringify(contenu(n));
   function ajouterSauvegarde(liste, ancienne) {
     const toutes = ancienne ? [{ date: ancienne.modifieLe, contenu: contenu(ancienne) }, ...liste] : liste.slice();
@@ -57,10 +64,11 @@
   async function enregistrerNotion(n) {
     const avant = etat.notions.get(n.id);
     const change = avant && empreinte(avant) !== empreinte(n);
-    const x = structuredClone({ ...n, modifieLe: Date.now(), creeLe: avant?.creeLe ?? n.creeLe ?? Date.now(),
+    const x = structuredClone({ ...completer(n), modifieLe: Date.now(), creeLe: avant?.creeLe ?? n.creeLe ?? Date.now(),
       sauvegardes: change ? ajouterSauvegarde(avant.sauvegardes, avant) : (avant?.sauvegardes ?? []) });
     const mat = etat.matieres.has(x.matiere) ? null : { nom: x.matiere, examen: '', modifieLe: 0 };
     await transaction(['notions', 'matieres'], (m) => { m('notions').put(x); if (mat) m('matieres').put(mat); });
+    delete x.prerequisNoms;
     etat.notions.set(x.id, x); if (mat) etat.matieres.set(mat.nom, mat);
     planifierDossier();
     return x;
@@ -68,11 +76,29 @@
   async function supprimer(id, oui = true) { return enregistrerNotion({ ...etat.notions.get(id), supprimee: oui }); }
   async function restaurer(id, i) {
     const n = etat.notions.get(id);
-    return enregistrerNotion({ ...n, ...structuredClone(n.sauvegardes[i].contenu) });
+    return enregistrerNotion({ ...n, ...structuredClone(contenu(n.sauvegardes[i].contenu)) });
   }
-  async function enregistrerRevision(r) {
-    await transaction(['revisions'], (m) => m('revisions').put(r));
-    etat.revisions.push(r); planifierDossier();
+  /* photos : [{ cle, data }], enregistrées avec la révision ou pas du tout. */
+  async function enregistrerRevision(r, photos = []) {
+    const P = photos.map((p) => ({ id: `${r.id}_${p.cle}`, data: p.data }));
+    await transaction(['revisions', 'photos'], (m) => { m('revisions').put(r); P.forEach((p) => m('photos').put(p)); });
+    etat.revisions.push(r); etat.photos.push(...P.map((p) => p.id)); recalibrer(); planifierDossier();
+  }
+  const photo = async (id) => (await req(bd.transaction(['photos']).objectStore('photos').get(id)))?.data;
+  async function supprimerPhoto(id) {
+    await transaction(['photos'], (m) => m('photos').delete(id));
+    etat.photos = etat.photos.filter((x) => x !== id); planifierDossier();
+  }
+  const photosDe = (revision) => etat.photos.filter((x) => x.startsWith(revision.id + '_'));
+  function derniereFeuille(notionId, cle) {
+    const r = revisionsDe(notionId).sort((a, b) => b.date - a.date).find((x) => etat.photos.includes(`${x.id}_${cle}`));
+    return r && { id: `${r.id}_${cle}`, date: r.date, note: r.parties.find((p) => p.cle === cle)?.note };
+  }
+  function recalibrer() {
+    const par = new Map();
+    for (const r of etat.revisions) { if (!par.has(r.notionId)) par.set(r.notionId, []); par.get(r.notionId).push(r); }
+    etat.calibrage = Memoire.calibrer([...par.values()]);
+    Memoire.regler(etat.reglages.adapter ? etat.calibrage.facteur : 1);
   }
   async function examen(nom, date) {
     const m = { nom, examen: date, modifieLe: Date.now() };
@@ -90,18 +116,24 @@
   };
 
   /* ---------- Transfert ---------- */
-  const exporter = () => JSON.stringify({ format: 'ancrage', version: 1, exporteLe: Date.now(),
+  const exporter = (photos) => JSON.stringify({ format: 'ancrage', version: 1, exporteLe: Date.now(), ...(photos ? { photos } : {}),
     notions: [...etat.notions.values()], revisions: etat.revisions, matieres: [...etat.matieres.values()] });
+
+  const exporterTout = async () => exporter(await req(bd.transaction(['photos']).objectStore('photos').getAll()));
 
   const txt = (x, d = '') => (typeof x === 'string' ? x : d);
   const nb = (x, d) => (Number.isFinite(x) ? x : d);
   const idOk = (x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x);
+  const pourcent = (x) => Math.min(100, Math.max(0, nb(x, 0)));
+  const TYPES = ['comprehension', 'exercice', 'schema'];
   function nettoyer(n) {
-    return { nom: txt(n.nom, 'Sans nom'), matiere: txt(n.matiere) || 'Sans matière',
+    return { nom: txt(n.nom, 'Sans nom'), matiere: txt(n.matiere) || 'Sans matière', chapitre: txt(n.chapitre), source: txt(n.source),
       importance: Fiches.IMPORTANCES.includes(n.importance) ? n.importance : 'normale', definition: txt(n.definition),
-      questions: (Array.isArray(n.questions) ? n.questions : []).map((q) => ({ id: idOk(q.id) ? q.id : Fiches.uid(), type: q.type === 'exercice' ? 'exercice' : 'comprehension',
+      formules: txt(n.formules), piege: txt(n.piege), prerequis: (Array.isArray(n.prerequis) ? n.prerequis : []).filter(idOk),
+      questions: (Array.isArray(n.questions) ? n.questions : []).map((q) => ({ id: idOk(q.id) ? q.id : Fiches.uid(), type: TYPES.includes(q.type) ? q.type : 'comprehension',
         question: txt(q.question), reponse: txt(q.reponse),
-        exercice: { variables: txt(q.exercice?.variables), calculs: txt(q.exercice?.calculs), contraintes: txt(q.exercice?.contraintes), resultat: txt(q.exercice?.resultat) } })),
+        exercice: { variables: txt(q.exercice?.variables), calculs: txt(q.exercice?.calculs), contraintes: txt(q.exercice?.contraintes), resultat: txt(q.exercice?.resultat) },
+        ...(q.type === 'schema' ? { schema: { image: idOk(q.schema?.image) ? q.schema.image : '', zones: (Array.isArray(q.schema?.zones) ? q.schema.zones : []).map((z) => ({ x: pourcent(z.x), y: pourcent(z.y), l: pourcent(z.l), h: pourcent(z.h), nom: txt(z.nom) })) } } : {}) })),
       images: (Array.isArray(n.images) ? n.images : []).filter((i) => idOk(i.id) && /^data:image\//.test(i.data)).map((i) => ({ id: i.id, nom: txt(i.nom), data: i.data })) };
   }
   const note = (x) => Math.min(5, Math.max(0, nb(x, 0)));
@@ -110,8 +142,10 @@
     let d;
     try { d = JSON.parse(json); } catch { throw new Error("Ce fichier n'est pas une sauvegarde Ancrage lisible."); }
     if (d?.format !== 'ancrage' || d.version !== 1 || !Array.isArray(d.notions) || !Array.isArray(d.revisions)) throw new Error("Ce fichier n'est pas une sauvegarde Ancrage.");
-    const bilan = { ajoutees: 0, maj: 0, conflits: 0, revisions: 0 };
+    const bilan = { ajoutees: 0, maj: 0, conflits: 0, revisions: 0, photos: 0 };
     const N = [], V = [], M = [];
+    const P = (Array.isArray(d.photos) ? d.photos : []).filter((p) => typeof p?.id === 'string' && typeof p.data === 'string' && /^[\w-]{1,130}$/.test(p.id) && !etat.photos.includes(p.id) && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(p.data)).map((p) => ({ id: p.id, data: p.data }));
+    bilan.photos = P.length;
     for (const brut of d.notions) {
       if (!brut || !idOk(brut.id)) continue;
       const r = { id: brut.id, ...nettoyer(brut), creeLe: nb(brut.creeLe, 0), modifieLe: nb(brut.modifieLe, 0), supprimee: !!brut.supprimee,
@@ -141,10 +175,12 @@
       if (!l || nb(m.modifieLe, 0) > l.modifieLe) M.push({ nom: m.nom, examen: /^\d{4}-\d\d-\d\d$/.test(m.examen) ? m.examen : '', modifieLe: nb(m.modifieLe, 0) });
     }
     for (const n of N) if (!etat.matieres.has(n.matiere) && !M.some((m) => m.nom === n.matiere)) M.push({ nom: n.matiere, examen: '', modifieLe: 0 });
-    await transaction(['notions', 'revisions', 'matieres'], (g) => {
+    await transaction(['notions', 'revisions', 'matieres', 'photos'], (g) => {
+      P.forEach((x) => g('photos').put(x));
       N.forEach((x) => g('notions').put(x)); V.forEach((x) => g('revisions').put(x)); M.forEach((x) => g('matieres').put(x));
     });
     N.forEach((x) => etat.notions.set(x.id, x)); etat.revisions.push(...V); M.forEach((x) => etat.matieres.set(x.nom, x));
+    etat.photos.push(...P.map((x) => x.id)); recalibrer();
     planifierDossier();
     return bilan;
   }
@@ -157,9 +193,9 @@
   function arborescence() {
     const F = new Map(), pris = new Set();
     const pourObsidian = (n) => {
-      let s = Fiches.ecrire(n), k = 0;
+      let s = Fiches.ecrire(n, liens(n)), k = 0;
       const base = n.id.slice(0, 10);
-      const profondeur = n.supprimee ? '../' : '../../';
+      const profondeur = n.supprimee ? '../' : n.chapitre ? '../../../' : '../../';
       s = s.replace(/^[ \t]*(~~~|```)svg[ \t]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/gm, (_, f, svg) => { const p = `images/${base}-${++k}.svg`; F.set(p, svg.trim()); return `![Schéma](${profondeur}${p})`; });
       return s.replace(/!\[([^\]]*)\]\(img:([\w-]+)\)/g, (m, alt, id) => {
         const im = n.images.find((x) => x.id === id); if (!im) return m;
@@ -167,14 +203,22 @@
         F.set(p, im.data); return `![${alt}](${profondeur}${p})`;
       });
     };
+    // Les noms de fichiers d'abord : les liens entre prérequis en dépendent.
+    const places = new Map();
     for (const n of [...etat.notions.values()].sort((a, b) => a.creeLe - b.creeLe || (a.id < b.id ? -1 : 1))) {
       let nom = nomFichier(n.nom);
-      const rep = n.supprimee ? 'corbeille' : `notions/${nomFichier(n.matiere)}`;
+      const rep = n.supprimee ? 'corbeille' : `notions/${nomFichier(n.matiere)}${n.chapitre ? '/' + nomFichier(n.chapitre) : ''}`;
       if (pris.has(`${rep}/${nom}`.toLowerCase())) nom += ` (${n.id.slice(0, 6)})`;
       pris.add(`${rep}/${nom}`.toLowerCase());
-      F.set(`${rep}/${nom}.md`, pourObsidian(n));
-      n.sauvegardes.forEach((s, i) => F.set(`sauvegardes/${nom} (${n.id.slice(0, 6)}) - sauvegarde ${i + 1}.md`, Fiches.ecrire({ ...s.contenu, id: n.id, modifieLe: s.date })));
+      places.set(n.id, { rep, nom });
     }
+    const liens = (n) => (n.prerequis || []).filter((id) => places.has(id)).map((id) => ({ fichier: places.get(id).nom, nom: etat.notions.get(id).nom }));
+    for (const n of etat.notions.values()) {
+      const { rep, nom } = places.get(n.id);
+      F.set(`${rep}/${nom}.md`, pourObsidian(n));
+      n.sauvegardes.forEach((s, i) => F.set(`sauvegardes/${nom} (${n.id.slice(0, 6)}) - sauvegarde ${i + 1}.md`, Fiches.ecrire({ ...s.contenu, id: n.id, modifieLe: s.date }, liens(s.contenu))));
+    }
+    for (const id of etat.photos) F.set(`photos/${id}.jpg`, { photo: id });
     F.set('ancrage-sauvegarde.json', exporter());
     return F;
   }
@@ -197,11 +241,12 @@
       const connus = { ...(etat.meta.fichiers || {}) }, voulus = arborescence();
       for (const [p, c] of voulus) {
         // La date d'export change toujours : on l'ignore pour savoir s'il faut réécrire.
-        const e = hacher(p.endsWith('.json') ? c.replace(/"exporteLe":\d+/, '') : c);
+        const e = c.photo ? 'photo' : hacher(p.endsWith('.json') ? c.replace(/"exporteLe":\d+/, '') : c);
         if (connus[p] === e) continue;
         const morceaux = p.split('/'), nom = morceaux.pop();
         const w = await (await (await rep(morceaux, true)).getFileHandle(nom, { create: true })).createWritable();
-        await w.write(c.startsWith('data:') ? await (await fetch(c)).blob() : c);
+        const d = c.photo ? await photo(c.photo) : c;
+        await w.write(d.startsWith('data:') ? await (await fetch(d)).blob() : d);
         await w.close();
         connus[p] = e;
       }
@@ -229,5 +274,5 @@
   async function verifierDossier() { if (dossier) await copier(); }
 
   window.Donnees = { etat, ouvrir, meta, reglages, enregistrerNotion, supprimer, restaurer, enregistrerRevision, examen, notions, revisionsDe, etatDe,
-    avecEtat, exporter, fusionner, arborescence, dossierInfo, choisirDossier, reactiverDossier, verifierDossier };
+    avecEtat, exporter, exporterTout, photo, photosDe, supprimerPhoto, derniereFeuille, fusionner, arborescence, dossierInfo, choisirDossier, reactiverDossier, verifierDossier };
 })();

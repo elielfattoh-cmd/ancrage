@@ -14,6 +14,8 @@
   const ESP = { ',': '.17em', ':': '.22em', ';': '.28em', ' ': '.3em', quad: '1em', qquad: '2em', '!': '0' };
   const POLICES = { mathbf: 'bold', boldsymbol: 'bold', mathbb: 'double-struck', mathcal: 'script' };
 
+  const HAUT = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '−', 'ⁿ': 'n' };
+  const BAS = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', 'ₐ': 'a', 'ₑ': 'e', 'ₓ': 'x', 'ₘ': 'm', 'ₙ': 'n' };
   function mathml(src, bloc) {
     const jet = src.replace(/\{,\}/g, ',').match(/\\[a-zA-Z]+|\\.|\d+(?:[.,]\d+)?|\s+|[^\s]/gu) || [];
     let i = 0;
@@ -28,6 +30,7 @@
     const arg = () => { blancs(); if (jet[i] === '{') { i++; const c = suite((t) => t === '}'); i++; return `<mrow>${c}</mrow>`; } return atome()[0] || '<mrow></mrow>'; };
     const delim = () => { blancs(); const t = jet[i++] || ''; if (t === '.') return ''; if (t[0] === '\\') { const k = t.slice(1); return SYMB[k] ? SYMB[k][1] : k === '|' ? '‖' : k; } return t; };
 
+    const petits = (table) => { let s = ''; while (Object.hasOwn(table, jet[i] || '')) s += table[jet[i++]]; return /^\d+$/.test(s) ? `<mn>${s}</mn>` : [...s].map((c) => (/\d/.test(c) ? `<mn>${c}</mn>` : /[+−]/.test(c) ? `<mo>${c}</mo>` : `<mi>${c}</mi>`)).join(''); };
     function suite(fin) {
       let out = '';
       while (i < jet.length) {
@@ -39,6 +42,8 @@
           blancs();
           if (jet[i] === '_' && bas === null) { i++; bas = arg(); }
           else if (jet[i] === '^' && haut === null) { i++; haut = arg(); }
+          else if (bas === null && Object.hasOwn(BAS, jet[i] || '')) bas = petits(BAS);
+          else if (haut === null && Object.hasOwn(HAUT, jet[i] || '')) haut = petits(HAUT);
           else if (jet[i] === "'") { i++; haut = (haut || '') + '<mo>′</mo>'; }
           else break;
         }

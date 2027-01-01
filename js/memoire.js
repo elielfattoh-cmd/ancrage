@@ -16,8 +16,13 @@
   const joursEntre = (a, b) => Math.round((debutJour(b) - debutJour(a)) / JOUR);
   const retention = (S, jours) => Math.exp(-Math.max(0, jours) / S);
 
-  function solidite(S, R, note, partRatee) {
-    if (S == null) return Math.max(S_MIN, S_DEPART * (0.4 + 0.6 * note / 5));
+  /* Facteur personnel : 1 au départ, puis ajusté d'après tes résultats réels (voir calibrer).
+     L'appliquer à la première étude suffit : toute la suite en est proportionnelle. */
+  let facteur = 1;
+  const MIN_CALIBRAGE = 50;
+
+  function solidite(S, R, note, partRatee, k = facteur) {
+    if (S == null) return Math.max(S_MIN, S_DEPART * k * (0.4 + 0.6 * note / 5));
     if (note < NOTE_ECHEC) return Math.min(S, Math.max(S_MIN, S * (0.2 + 0.1 * note)));
     // Effet d'espacement : réviser juste après n'apporte presque rien,
     // réviser au moment où l'on commence à oublier renforce beaucoup.
@@ -65,6 +70,47 @@
       derniere, R: retention(S, (maintenant - derniere.date) / JOUR) };
   }
 
+  /* Compare la mémoire prévue au résultat obtenu, pour chaque révision faite au moins 12 h après la précédente. */
+  function observations(listes, k) {
+    const P = [];
+    for (const l of listes) {
+      let S = null, avant = 0;
+      for (const r of l.slice().sort((a, b) => a.date - b.date)) {
+        const j = (r.date - avant) / JOUR, R = S == null ? null : retention(S, j);
+        if (S != null && j >= 0.5) P.push([R, (r.parties || []).length ? 1 - partRatee(r) : +(r.note >= NOTE_ECHEC)]);
+        S = solidite(S, R, r.note, partRatee(r), k); avant = r.date;
+      }
+    }
+    return P;
+  }
+  function calibrer(listes) {
+    const P = observations(listes, 1), n = P.length, moy = (i) => (n ? P.reduce((s, x) => s + x[i], 0) / n : null);
+    const res = { n, min: MIN_CALIBRAGE, prevu: moy(0), observe: moy(1), facteur: 1, pret: n >= MIN_CALIBRAGE };
+    if (!res.pret) return res;
+    let mieux = Infinity;
+    for (let i = -20; i <= 20; i++) {
+      const k = Math.exp(i * 0.05);
+      // Le second terme retient l'ajustement près de 1 tant que les données ne l'imposent pas.
+      let cout = (i * 0.05) ** 2 / (2 * 0.35 ** 2);
+      for (const [R, y] of observations(listes, k)) { const p = Math.min(0.99, Math.max(0.01, R)); cout -= y * Math.log(p) + (1 - y) * Math.log(1 - p); }
+      if (cout < mieux) { mieux = cout; res.facteur = Math.round(k * 100) / 100; }
+    }
+    return res;
+  }
+
+  /* Place chaque prérequis avant la notion qui en dépend, sans boucler si deux notions se citent. */
+  function prerequisDAbord(items) {
+    const par = new Map(items.map((x) => [x.notion.id, x])), out = [], vus = new Set();
+    const visiter = (x) => {
+      if (vus.has(x.notion.id)) return;
+      vus.add(x.notion.id);
+      for (const p of x.notion.prerequis || []) if (par.has(p)) visiter(par.get(p));
+      out.push(x);
+    };
+    items.forEach(visiter);
+    return out;
+  }
+
   /* File du jour : limites quotidiennes, puis importance, puis mémoire la plus basse. */
   function fileDuJour(notions, limites, maintenant = Date.now()) {
     const auj = debutJour(maintenant);
@@ -76,7 +122,7 @@
     const tri = (a, b) => RANG[a.notion.importance] - RANG[b.notion.importance]
       || (a.etat.R ?? 0) - (b.etat.R ?? 0) || a.notion.creeLe - b.notion.creeLe;
     const dues = notions.filter((x) => x.etat.nb && x.etat.due <= auj).sort(tri);
-    const nouvelles = notions.filter((x) => !x.etat.nb).sort(tri);
+    const nouvelles = prerequisDAbord(notions.filter((x) => !x.etat.nb).sort(tri));
     return {
       dues, nouvelles, nouvellesFaites, revisionsFaites,
       revisions: dues.slice(0, Math.max(0, limites.revisions - revisionsFaites)),
@@ -84,5 +130,5 @@
     };
   }
 
-  window.Memoire = { JOUR, SEUILS, NOTE_ECHEC, debutJour, ajouterJours, joursEntre, retention, solidite, intervalle, etat, fileDuJour };
+  window.Memoire = { JOUR, SEUILS, NOTE_ECHEC, debutJour, ajouterJours, joursEntre, retention, solidite, intervalle, etat, fileDuJour, calibrer, prerequisDAbord, regler: (k) => { facteur = k; } };
 })();

@@ -123,7 +123,7 @@
       }
       const resultat = (ex.resultat || '').trim() || calculs[calculs.length - 1].nom;
       if (!Object.hasOwn(vals, resultat)) throw new Error(`Le résultat « ${resultat} » n'est pas calculé.`);
-      return { vals, textes, resultat, valeur: vals[resultat], unite: unites[resultat] };
+      return { vals, textes, unites, resultat, valeur: vals[resultat], unite: unites[resultat] };
     }
     throw new Error('Les contraintes sont impossibles à respecter.');
   }
